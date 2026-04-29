@@ -1,0 +1,16 @@
+{
+  "name": "fridge-recipe-app",
+  "version": "1.0.0",
+  "description": "Fridge Recipe App - manage ingredients and find recipes",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^17.4.2",
+    "express": "^5.1.0",
+    "openai": "^6.35.0",
+    "pg": "^8.13.1"
+  }
+}

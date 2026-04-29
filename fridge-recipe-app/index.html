@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>냉장고 레시피</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .fade-in { animation: fadeIn 0.3s ease-out; }
+    @keyframes modalIn {
+      from { opacity: 0; transform: scale(0.95); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .modal-in { animation: modalIn 0.2s ease-out; }
+  </style>
+</head>
+<body class="bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-50 min-h-screen">
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useMemo, useCallback, useEffect } = React;
+
+    // ========================================
+    // Config
+    // ========================================
+    const TODAY = new Date('2026-04-29');
+    const API_BASE = '/api';
+
+    function getDaysUntilExpiry(expiryStr) {
+      const expiry = new Date(expiryStr);
+      const diff = expiry - TODAY;
+      return Math.ceil(diff / (1000 * 60 * 60 * 24));
+    }
+
+    // ========================================
+    // API helpers
+    // ========================================
+    async function apiFetch(path, options = {}) {
+      const res = await fetch(API_BASE + path, {
+        headers: { 'Content-Type': 'application/json' },
+        ...options,
+      });
+      const json = await res.json();
+      if (!json.success) throw new Error(json.message || 'API error');
+      return json.data;
+    }
+
+    // ========================================
+    // Design System Components
+    // ========================================
+    function Button({ variant = 'primary', size = 'md', disabled = false, onClick, className = '', children }) {
+      const base = 'font-semibold rounded-xl transition-all duration-200 inline-flex items-center justify-center gap-2 cursor-pointer';
+      const variants = {
+        primary: 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-md hover:shadow-lg active:scale-95',
+        secondary: 'bg-white hover:bg-gray-50 text-gray-700 border border-gray-300 shadow-sm',
+        danger: 'bg-red-500 hover:bg-red-600 text-white shadow-md',
+        ghost: 'bg-transparent hover:bg-gray-100 text-gray-600',
+        ai: 'bg-gradient-to-r from-violet-500 to-indigo-500 hover:from-violet-600 hover:to-indigo-600 text-white shadow-md hover:shadow-lg active:scale-95',
+      };
+      const sizes = {
+        sm: 'px-3 py-1.5 text-sm',
+        md: 'px-5 py-2.5 text-sm',
+        lg: 'px-6 py-3 text-base',
+      };
+      return (
+        <button
+          onClick={onClick}
+          disabled={disabled}
+          className={`${base} ${variants[variant]} ${sizes[size]} ${disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}
+        >
+          {children}
+        </button>
+      );
+    }
+
+    function Badge({ children, color = 'gray', className = '' }) {
+      const colors = {
+        gray: 'bg-gray-100 text-gray-600',
+        green: 'bg-emerald-100 text-emerald-700',
+        red: 'bg-red-100 text-red-600',
+        yellow: 'bg-amber-100 text-amber-700',
+        blue: 'bg-blue-100 text-blue-700',
+        teal: 'bg-teal-100 text-teal-700',
+      };
+      return (
+        <span className={`inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium ${colors[color]} ${className}`}>
+          {children}
+        </span>
+      );
+    }
+
+    function Card({ children, className = '', onClick }) {
+      return (
+        <div
+          onClick={onClick}
+          className={`bg-white rounded-2xl shadow-sm border border-gray-100 ${onClick ? 'cursor-pointer' : ''} ${className}`}
+        >
+          {children}
+        </div>
+      );
+    }
+
+    function Modal({ isOpen, onClose, title, children, size = 'md' }) {
+      const sizes = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-2xl' };
+      if (!isOpen) return null;
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
+          <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" />
+          <div
+            className={`relative bg-white rounded-2xl shadow-2xl w-full ${sizes[size]} max-h-[85vh] overflow-y-auto modal-in`}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="sticky top-0 bg-white rounded-t-2xl border-b border-gray-100 px-6 py-4 flex items-center justify-between z-10">
+              <h2 className="text-lg font-bold text-gray-800">{title}</h2>
+              <button
+                onClick={onClose}
+                className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-600 transition-colors"
+                aria-label="닫기"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="px-6 py-5">{children}</div>
+          </div>
+        </div>
+      );
+    }
+
+    function Checkbox({ checked, onChange, label }) {
+      return (
+        <label className="flex items-center gap-2 cursor-pointer select-none group">
+          <div className={`w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all duration-200 ${checked ? 'bg-emerald-500 border-emerald-500' : 'border-gray-300 group-hover:border-emerald-400'}`}>
+            {checked && (
+              <svg className="w-3.5 h-3.5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" /></svg>
+            )}
+          </div>
+          <input type="checkbox" checked={checked} onChange={onChange} className="sr-only" />
+          {label && <span className="text-sm text-gray-700">{label}</span>}
+        </label>
+      );
+    }
+
+    // ========================================
+    // Layout Components
+    // ========================================
+    function Header() {
+      return (
+        <header className="bg-white/80 backdrop-blur-md border-b border-emerald-100 sticky top-0 z-40">
+          <div className="max-w-6xl mx-auto px-4 py-4 sm:py-5">
+            <h1 className="text-2xl sm:text-3xl font-bold text-emerald-700 flex items-center gap-2">
+              <span className="text-3xl sm:text-4xl">🧊</span> 냉장고 레시피
+            </h1>
+            <p className="text-sm sm:text-base text-gray-500 mt-1 ml-1">냉장고 속 재료로 만드는 오늘의 요리</p>
+          </div>
+        </header>
+      );
+    }
+
+    // ========================================
+    // Ingredient Card Component
+    // ========================================
+    function IngredientCard({ ingredient, selected, onToggle }) {
+      const days = getDaysUntilExpiry(ingredient.expiry_date);
+      const isUrgent = days <= 3;
+      const isWarning = days > 3 && days <= 7;
+
+      return (
+        <Card
+          className={`relative p-2 transition-all duration-200 hover:shadow-md ${selected ? 'ring-2 ring-emerald-500 bg-emerald-50/50' : 'hover:border-gray-200'}`}
+          onClick={onToggle}
+        >
+          {(isUrgent || isWarning) && (
+            <div className="absolute -top-1.5 -right-1.5">
+              <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-xs font-medium ${isUrgent ? 'bg-red-100 text-red-600' : 'bg-amber-100 text-amber-700'}`}>
+                {isUrgent ? '임박!' : `D-${days}`}
+              </span>
+            </div>
+          )}
+          <div className="flex items-start gap-1.5">
+            <div className="pt-0.5">
+              <Checkbox checked={selected} onChange={onToggle} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1 mb-1">
+                <span className="text-base">{ingredient.emoji}</span>
+                <span className="font-bold text-gray-800 text-xs">{ingredient.name}</span>
+              </div>
+              <div className="space-y-0.5 text-xs text-gray-500">
+                <div className="flex items-center gap-1">
+                  <svg className="w-2.5 h-2.5 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" /></svg>
+                  <span>{ingredient.quantity}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <svg className="w-2.5 h-2.5 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                  <span className="truncate">{ingredient.location}</span>
+                </div>
+                <div className={`flex items-center gap-1 ${isUrgent ? 'text-red-500 font-medium' : isWarning ? 'text-amber-600' : ''}`}>
+                  <svg className="w-2.5 h-2.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" /></svg>
+                  <span>{ingredient.expiry_date?.slice(0, 10)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </Card>
+      );
+    }
+
+    // ========================================
+    // Recipe Card Component
+    // ========================================
+    function RecipeCard({ recipe, selectedIngredients, onClick }) {
+      const ingNames = recipe.ingredients.map(i => i.ingredient_name);
+      const matchCount = recipe.match_count ?? ingNames.filter(n => selectedIngredients.includes(n)).length;
+      const difficultyColor = recipe.difficulty === '쉬움' ? 'green' : recipe.difficulty === '보통' ? 'yellow' : 'red';
+
+      return (
+        <Card className="p-5 hover:shadow-lg transition-all duration-200 fade-in hover:-translate-y-1" onClick={onClick}>
+          <div className="flex items-start justify-between mb-3">
+            <h3 className="font-bold text-gray-800 text-lg">{recipe.name}</h3>
+            <Badge color="blue">{matchCount}/{ingNames.length} 일치</Badge>
+          </div>
+          <div className="flex flex-wrap gap-1.5 mb-4">
+            {ingNames.map(ing => {
+              const has = selectedIngredients.includes(ing);
+              return (
+                <Badge key={ing} color={has ? 'green' : 'gray'}>
+                  {has ? '✓' : '✗'} {ing}
+                </Badge>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-4 text-sm text-gray-500">
+            <div className="flex items-center gap-1">
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              {recipe.cook_time}
+            </div>
+            <Badge color={difficultyColor}>{recipe.difficulty}</Badge>
+          </div>
+        </Card>
+      );
+    }
+
+    // ========================================
+    // Recipe Detail Modal Content
+    // ========================================
+    function RecipeDetail({ recipe, selectedIngredients, loadingDetail = false }) {
+      if (!recipe) return null;
+      return (
+        <div className="space-y-6">
+          <p className="text-gray-600 leading-relaxed">{recipe.description}</p>
+
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2 text-sm text-gray-600 bg-gray-50 rounded-xl px-4 py-2">
+              <svg className="w-4 h-4 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+              조리시간: <strong>{recipe.cook_time}</strong>
+            </div>
+            <Badge color={recipe.difficulty === '쉬움' ? 'green' : 'yellow'} className="text-sm px-3 py-1.5">
+              난이도: {recipe.difficulty}
+            </Badge>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">재료</h3>
+            <div className="flex flex-wrap gap-2">
+              {(recipe.ingredients || []).map(ing => {
+                const has = selectedIngredients.includes(ing.ingredient_name);
+                return (
+                  <span key={ing.ingredient_name} className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-sm font-medium ${has ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-500'}`}>
+                    {has ? '✓' : '✗'} {ing.ingredient_name}
+                    {ing.amount && <span className="text-xs ml-1 opacity-70">({ing.amount})</span>}
+                    {!has && <span className="text-xs text-gray-400 ml-1">(미보유)</span>}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">조리 순서</h3>
+            {loadingDetail ? (
+              <div className="flex items-center gap-2 text-gray-400 text-sm py-2">
+                <svg className="w-4 h-4 animate-spin flex-shrink-0" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>
+                불러오는 중...
+              </div>
+            ) : (recipe.steps || []).length > 0 ? (
+              <ol className="space-y-3">
+                {(recipe.steps || []).map((step) => (
+                  <li key={step.step_number} className="flex gap-3">
+                    <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center justify-center flex-shrink-0 mt-0.5">
+                      {step.step_number}
+                    </div>
+                    <div>
+                      {step.title && <p className="font-semibold text-sm text-gray-800 mb-0.5">{step.title}</p>}
+                      <p className="text-sm text-gray-600 leading-relaxed">{step.description}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="text-sm text-gray-400">조리 순서 정보가 없습니다.</p>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ========================================
+    // Add Recipe Modal Component
+    // ========================================
+    function AddRecipeModal({ isOpen, onClose, onSave }) {
+      const emptyIng  = () => ({ ingredient_name: '', amount: '' });
+      const emptyStep = () => ({ title: '', description: '' });
+
+      const [form, setForm] = useState({ name: '', description: '', cook_time: '', difficulty: '쉬움', servings: 2 });
+      const [ingredients, setIngredients] = useState([emptyIng()]);
+      const [steps, setSteps] = useState([emptyStep()]);
+      const [saving, setSaving] = useState(false);
+      const [formError, setFormError] = useState('');
+
+      function resetForm() {
+        setForm({ name: '', description: '', cook_time: '', difficulty: '쉬움', servings: 2 });
+        setIngredients([emptyIng()]);
+        setSteps([emptyStep()]);
+        setFormError('');
+      }
+
+      function handleClose() { resetForm(); onClose(); }
+
+      function updateIng(idx, field, val) {
+        setIngredients(p => p.map((x, i) => i === idx ? { ...x, [field]: val } : x));
+      }
+      function updateStep(idx, field, val) {
+        setSteps(p => p.map((x, i) => i === idx ? { ...x, [field]: val } : x));
+      }
+
+      async function handleSubmit() {
+        if (!form.name.trim())      { setFormError('레시피 이름을 입력해주세요.'); return; }
+        if (!form.cook_time.trim()) { setFormError('조리 시간을 입력해주세요.'); return; }
+        setSaving(true);
+        setFormError('');
+        try {
+          const recipe = await apiFetch('/recipes', {
+            method: 'POST',
+            body: JSON.stringify({
+              ...form,
+              servings: Number(form.servings),
+              ingredients: ingredients.filter(i => i.ingredient_name.trim()),
+              steps: steps.filter(s => s.description.trim()),
+            }),
+          });
+          onSave(recipe);
+          handleClose();
+        } catch (err) {
+          setFormError(err.message);
+        } finally {
+          setSaving(false);
+        }
+      }
+
+      const inputCls = 'w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent';
+
+      return (
+        <Modal isOpen={isOpen} onClose={handleClose} title="레시피 추가" size="lg">
+          <div className="space-y-6">
+            {formError && (
+              <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-sm">{formError}</div>
+            )}
+
+            {/* 기본 정보 */}
+            <div className="space-y-3">
+              <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">기본 정보</h3>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">레시피 이름 <span className="text-red-400">*</span></label>
+                <input type="text" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                  placeholder="예: 김치찌개" className={inputCls} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">설명</label>
+                <textarea value={form.description} onChange={e => setForm(f => ({ ...f, description: e.target.value }))}
+                  placeholder="레시피에 대한 간단한 설명" rows={2}
+                  className={`${inputCls} resize-none`} />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">조리 시간 <span className="text-red-400">*</span></label>
+                  <input type="text" value={form.cook_time} onChange={e => setForm(f => ({ ...f, cook_time: e.target.value }))}
+                    placeholder="예: 20분" className={inputCls} />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">난이도</label>
+                  <select value={form.difficulty} onChange={e => setForm(f => ({ ...f, difficulty: e.target.value }))}
+                    className={`${inputCls} bg-white`}>
+                    <option>쉬움</option>
+                    <option>보통</option>
+                    <option>어려움</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">인분</label>
+                  <input type="number" min={1} max={10} value={form.servings}
+                    onChange={e => setForm(f => ({ ...f, servings: e.target.value }))} className={inputCls} />
+                </div>
+              </div>
+            </div>
+
+            {/* 재료 */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">재료</h3>
+                <Button variant="ghost" size="sm" onClick={() => setIngredients(p => [...p, emptyIng()])}>+ 재료 추가</Button>
+              </div>
+              <div className="space-y-2">
+                {ingredients.map((ing, idx) => (
+                  <div key={idx} className="flex gap-2 items-center">
+                    <input type="text" value={ing.ingredient_name}
+                      onChange={e => updateIng(idx, 'ingredient_name', e.target.value)}
+                      placeholder="재료명" className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent" />
+                    <input type="text" value={ing.amount}
+                      onChange={e => updateIng(idx, 'amount', e.target.value)}
+                      placeholder="양 (예: 200g)" className="w-28 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent" />
+                    {ingredients.length > 1 && (
+                      <button onClick={() => setIngredients(p => p.filter((_, i) => i !== idx))}
+                        className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors flex-shrink-0">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 조리 순서 */}
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">조리 순서</h3>
+                <Button variant="ghost" size="sm" onClick={() => setSteps(p => [...p, emptyStep()])}>+ 단계 추가</Button>
+              </div>
+              <div className="space-y-3">
+                {steps.map((step, idx) => (
+                  <div key={idx} className="flex gap-2">
+                    <div className="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 text-xs font-bold flex items-center justify-center flex-shrink-0 mt-2.5">
+                      {idx + 1}
+                    </div>
+                    <div className="flex-1 space-y-1.5">
+                      <input type="text" value={step.title}
+                        onChange={e => updateStep(idx, 'title', e.target.value)}
+                        placeholder="단계 제목 (선택)"
+                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent" />
+                      <textarea value={step.description}
+                        onChange={e => updateStep(idx, 'description', e.target.value)}
+                        placeholder="조리 방법을 입력하세요. *" rows={2}
+                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent resize-none" />
+                    </div>
+                    {steps.length > 1 && (
+                      <button onClick={() => setSteps(p => p.filter((_, i) => i !== idx))}
+                        className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-red-50 text-gray-400 hover:text-red-500 transition-colors flex-shrink-0 mt-2.5">
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 버튼 */}
+            <div className="flex gap-3 pt-2">
+              <Button variant="secondary" onClick={handleClose} className="flex-1">취소</Button>
+              <Button variant="primary" onClick={handleSubmit} disabled={saving} className="flex-1">
+                {saving ? '저장 중...' : '레시피 저장'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      );
+    }
+
+    // ========================================
+    // Add Ingredient Modal Component
+    // ========================================
+    function AddIngredientModal({ isOpen, onClose, onSave }) {
+      const [form, setForm] = useState({ name: '', quantity: '', location: '', expiry_date: '', emoji: '' });
+      const [saving, setSaving] = useState(false);
+      const [formError, setFormError] = useState('');
+
+      function resetForm() {
+        setForm({ name: '', quantity: '', location: '', expiry_date: '', emoji: '' });
+        setFormError('');
+      }
+
+      function handleClose() { resetForm(); onClose(); }
+
+      async function handleSubmit() {
+        if (!form.name.trim())    { setFormError('재료 이름을 입력해주세요.'); return; }
+        if (!form.expiry_date)    { setFormError('유통기한을 입력해주세요.'); return; }
+        setSaving(true);
+        setFormError('');
+        try {
+          const ingredient = await apiFetch('/ingredients', {
+            method: 'POST',
+            body: JSON.stringify(form),
+          });
+          onSave(ingredient);
+          handleClose();
+        } catch (err) {
+          setFormError(err.message);
+        } finally {
+          setSaving(false);
+        }
+      }
+
+      const inputCls = 'w-full border border-gray-300 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-transparent';
+
+      return (
+        <Modal isOpen={isOpen} onClose={handleClose} title="재료 추가" size="sm">
+          <div className="space-y-4">
+            {formError && (
+              <div className="bg-red-50 border border-red-200 text-red-600 px-4 py-3 rounded-xl text-sm">{formError}</div>
+            )}
+            <div className="grid grid-cols-4 gap-3">
+              <div className="col-span-3">
+                <label className="block text-sm font-medium text-gray-700 mb-1">재료 이름 <span className="text-red-400">*</span></label>
+                <input type="text" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))}
+                  placeholder="예: 토마토" className={inputCls} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">이모지</label>
+                <input type="text" value={form.emoji} onChange={e => setForm(f => ({ ...f, emoji: e.target.value }))}
+                  placeholder="🍅" className={inputCls} />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">수량</label>
+                <input type="text" value={form.quantity} onChange={e => setForm(f => ({ ...f, quantity: e.target.value }))}
+                  placeholder="예: 3개" className={inputCls} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">보관 위치</label>
+                <input type="text" value={form.location} onChange={e => setForm(f => ({ ...f, location: e.target.value }))}
+                  placeholder="예: 냉장실 야채칸" className={inputCls} />
+              </div>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">유통기한 <span className="text-red-400">*</span></label>
+              <input type="date" value={form.expiry_date} onChange={e => setForm(f => ({ ...f, expiry_date: e.target.value }))}
+                className={inputCls} />
+            </div>
+            <div className="flex gap-3 pt-2">
+              <Button variant="secondary" onClick={handleClose} className="flex-1">취소</Button>
+              <Button variant="primary" onClick={handleSubmit} disabled={saving} className="flex-1">
+                {saving ? '저장 중...' : '재료 저장'}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      );
+    }
+
+    // ========================================
+    // App Component
+    // ========================================
+    function App() {
+      const [ingredients, setIngredients] = useState([]);
+      const [loadingIngredients, setLoadingIngredients] = useState(true);
+      const [selectedIds, setSelectedIds] = useState(new Set());
+      const [searchedRecipes, setSearchedRecipes] = useState(null);
+      const [searching, setSearching] = useState(false);
+      const [modalRecipe, setModalRecipe] = useState(null);
+      const [loadingDetail, setLoadingDetail] = useState(false);
+      const [addRecipeOpen, setAddRecipeOpen] = useState(false);
+      const [addIngredientOpen, setAddIngredientOpen] = useState(false);
+      const [aiGenerating, setAiGenerating] = useState(false);
+      const [aiToast, setAiToast] = useState(null);
+      const [error, setError] = useState(null);
+
+      // 서버에서 재료 목록 로드
+      useEffect(() => {
+        apiFetch('/ingredients')
+          .then(data => setIngredients(data))
+          .catch(err => setError(err.message))
+          .finally(() => setLoadingIngredients(false));
+      }, []);
+
+      const selectedNames = useMemo(() => {
+        return ingredients.filter(i => selectedIds.has(i.id)).map(i => i.name);
+      }, [selectedIds, ingredients]);
+
+      const toggleIngredient = useCallback((id) => {
+        setSelectedIds(prev => {
+          const next = new Set(prev);
+          if (next.has(id)) next.delete(id);
+          else next.add(id);
+          return next;
+        });
+      }, []);
+
+      const toggleAll = useCallback(() => {
+        setSelectedIds(prev => {
+          if (prev.size === ingredients.length) return new Set();
+          return new Set(ingredients.map(i => i.id));
+        });
+      }, [ingredients]);
+
+      const openRecipeModal = useCallback(async (recipe) => {
+        setModalRecipe(recipe);
+        setLoadingDetail(true);
+        try {
+          const full = await apiFetch(`/recipes/${recipe.id}`);
+          setModalRecipe(full);
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLoadingDetail(false);
+        }
+      }, []);
+
+      const handleRecipeSaved = useCallback((newRecipe) => {
+        setSearchedRecipes(prev => prev ? [newRecipe, ...prev] : [newRecipe]);
+      }, []);
+
+      const handleAiGenerate = useCallback(async () => {
+        setAiGenerating(true);
+        setAiToast(null);
+        try {
+          const recipe = await apiFetch('/recipes/ai-generate', { method: 'POST' });
+          setSearchedRecipes(prev => prev ? [recipe, ...prev] : [recipe]);
+          setAiToast({ type: 'success', message: `AI가 "${recipe.name}" 레시피를 생성했습니다!` });
+        } catch (err) {
+          setAiToast({ type: 'error', message: err.message });
+        } finally {
+          setAiGenerating(false);
+          setTimeout(() => setAiToast(null), 4000);
+        }
+      }, []);
+
+      const handleIngredientSaved = useCallback((newIngredient) => {
+        setIngredients(prev => [...prev, newIngredient].sort((a, b) => new Date(a.expiry_date) - new Date(b.expiry_date)));
+      }, []);
+
+      const findRecipes = useCallback(async () => {
+        if (selectedNames.length === 0) { setSearchedRecipes([]); return; }
+        setSearching(true);
+        try {
+          const data = await apiFetch('/recipes/search', {
+            method: 'POST',
+            body: JSON.stringify({ ingredient_names: selectedNames }),
+          });
+          setSearchedRecipes(data);
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setSearching(false);
+        }
+      }, [selectedNames]);
+
+      const allSelected = ingredients.length > 0 && selectedIds.size === ingredients.length;
+
+      return (
+        <div className="min-h-screen">
+          <Header />
+
+          <main className="max-w-6xl mx-auto px-4 py-6 sm:py-8 space-y-8 sm:space-y-10">
+            {error && (
+              <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-xl text-sm">
+                서버 연결 오류: {error}
+              </div>
+            )}
+
+            {/* Ingredients Section */}
+            <section>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+                <div>
+                  <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                    <span className="text-2xl">🥗</span> 냉장고 재료 현황
+                  </h2>
+                  <p className="text-sm text-gray-500 mt-1">
+                    총 {ingredients.length}개 재료 | {selectedIds.size}개 선택됨
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <Button variant="primary" size="sm" onClick={() => setAddIngredientOpen(true)}>
+                    + 재료 추가
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={toggleAll} disabled={loadingIngredients}>
+                    {allSelected ? '전체 해제' : '전체 선택'}
+                  </Button>
+                </div>
+              </div>
+
+              {loadingIngredients ? (
+                <div className="flex items-center justify-center py-16 text-gray-400">
+                  <svg className="w-6 h-6 animate-spin mr-2" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg>
+                  재료를 불러오는 중...
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                  {ingredients.map(ing => (
+                    <IngredientCard
+                      key={ing.id}
+                      ingredient={ing}
+                      selected={selectedIds.has(ing.id)}
+                      onToggle={() => toggleIngredient(ing.id)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Search Section */}
+            <section>
+              <Card className="p-5 sm:p-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2">
+                    <span className="text-2xl">🔍</span> 레시피 검색
+                  </h2>
+                  <div className="flex gap-2">
+                    <Button variant="ai" size="sm" onClick={handleAiGenerate} disabled={aiGenerating}>
+                      {aiGenerating ? (
+                        <><svg className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg> 생성 중...</>
+                      ) : (
+                        <>✨ AI 레시피 생성</>
+                      )}
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={() => setAddRecipeOpen(true)}>
+                      + 직접 추가
+                    </Button>
+                  </div>
+                </div>
+
+                {selectedNames.length > 0 ? (
+                  <div className="mb-4">
+                    <p className="text-sm text-gray-500 mb-2">선택된 재료:</p>
+                    <div className="flex flex-wrap gap-2">
+                      {selectedNames.map(name => (
+                        <Badge key={name} color="teal">{name}</Badge>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-400 mb-4">위에서 재료를 선택해주세요.</p>
+                )}
+
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={findRecipes}
+                  disabled={selectedNames.length === 0 || searching}
+                  className="w-full sm:w-auto"
+                >
+                  {searching
+                    ? <><svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/></svg> 검색 중...</>
+                    : <><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg> 레시피 찾기</>
+                  }
+                </Button>
+              </Card>
+            </section>
+
+            {/* Results Section */}
+            {searchedRecipes !== null && (
+              <section className="fade-in">
+                <h2 className="text-xl font-bold text-gray-800 flex items-center gap-2 mb-5">
+                  <span className="text-2xl">🍳</span> 검색 결과
+                  <Badge color="blue">{searchedRecipes.length}개</Badge>
+                </h2>
+
+                {searchedRecipes.length > 0 ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {searchedRecipes.map(recipe => (
+                      <RecipeCard
+                        key={recipe.id}
+                        recipe={recipe}
+                        selectedIngredients={selectedNames}
+                        onClick={() => openRecipeModal(recipe)}
+                      />
+                    ))}
+                  </div>
+                ) : (
+                  <Card className="p-10 text-center">
+                    <div className="text-5xl mb-3">😢</div>
+                    <p className="text-gray-500 font-medium">선택한 재료로 만들 수 있는 레시피가 없습니다.</p>
+                    <p className="text-sm text-gray-400 mt-1">다른 재료를 추가로 선택해보세요.</p>
+                  </Card>
+                )}
+              </section>
+            )}
+          </main>
+
+          {/* Footer */}
+          <footer className="text-center py-6 text-sm text-gray-400 border-t border-emerald-100 mt-10">
+            냉장고 레시피 &copy; 2026 | 냉장고 속 재료를 활용한 스마트 요리 추천
+          </footer>
+
+          {/* Recipe Detail Modal */}
+          <Modal
+            isOpen={!!modalRecipe}
+            onClose={() => { setModalRecipe(null); setLoadingDetail(false); }}
+            title={modalRecipe?.name || ''}
+            size="lg"
+          >
+            <RecipeDetail recipe={modalRecipe} selectedIngredients={selectedNames} loadingDetail={loadingDetail} />
+          </Modal>
+
+          {/* Add Recipe Modal */}
+          <AddRecipeModal
+            isOpen={addRecipeOpen}
+            onClose={() => setAddRecipeOpen(false)}
+            onSave={handleRecipeSaved}
+          />
+
+          {/* Add Ingredient Modal */}
+          <AddIngredientModal
+            isOpen={addIngredientOpen}
+            onClose={() => setAddIngredientOpen(false)}
+            onSave={handleIngredientSaved}
+          />
+
+          {/* AI Toast Notification */}
+          {aiToast && (
+            <div className={`fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl shadow-lg text-sm font-medium flex items-center gap-2 fade-in ${
+              aiToast.type === 'success'
+                ? 'bg-gradient-to-r from-violet-500 to-indigo-500 text-white'
+                : 'bg-red-500 text-white'
+            }`}>
+              {aiToast.type === 'success' ? '✨' : '⚠️'} {aiToast.message}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ========================================
+    // Render
+    // ========================================
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>

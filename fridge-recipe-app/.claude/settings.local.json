@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm install:*)",
+      "Bash(psql:*)",
+      "Bash(node:*)",
+      "mcp__playwright__browser_navigate",
+      "mcp__playwright__browser_take_screenshot",
+      "Bash(curl -s http://localhost:3001/api/recipes/1)",
+      "Bash(netstat -ano)",
+      "Bash(findstr :3001)",
+      "Bash(findstr LISTENING)",
+      "Bash(taskkill:*)",
+      "Bash(cmd /c \"taskkill /PID 28168 /F\")",
+      "Bash(cmd /c \"taskkill /PID 28168 /F 2>&1\")"
+    ]
+  }
+}
