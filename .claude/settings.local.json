@@ -85,7 +85,14 @@
       "Bash(node init-db.js)",
       "Bash(curl:*)",
       "mcp__playwright__browser_navigate",
-      "mcp__playwright__browser_take_screenshot"
+      "mcp__playwright__browser_take_screenshot",
+      "Bash(vercel --yes)",
+      "Bash(vercel link:*)",
+      "Bash(vercel --yes --scope kikim1982-3251s-projects)",
+      "Bash(vercel env:*)",
+      "Bash(vercel logs:*)",
+      "Bash(vercel inspect:*)",
+      "Bash(vercel --prod --yes --scope kikim1982-3251s-projects)"
     ]
   }
 }
